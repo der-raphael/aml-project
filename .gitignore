@@ -1,5 +1,6 @@
 # Python environments and caches
 .venv/
+.venv-detector/
 venv/
 env/
 __pycache__/
@@ -51,3 +52,7 @@ models/**
 # Generated results; selectively force-add lightweight results if appropriate
 results/**
 !results/.gitkeep
+
+# Generated WP1.2.2 EDA plots, contact sheets and tables
+/reports/figures/wp1_2_2/
+/reports/tables/wp1_2_2/

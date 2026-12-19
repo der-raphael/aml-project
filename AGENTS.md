@@ -4,6 +4,8 @@
 
 Build and comparatively evaluate a traffic sign detection and classification pipeline using street-level imagery, YOLO, and ResNet18. This is an academic Advanced Machine Learning project with a total time budget of 75 hours.
 
+The scientific investigation concerns geographic classification from street-level imagery and the contribution of traffic sign information. Distinguish genuine geographic context from acquisition-related shortcuts when interpreting results.
+
 ## Current work package
 
 WP1 – Data acquisition and feasibility (12 hours).
@@ -28,6 +30,9 @@ Establish a reliable, reproducible data foundation. Start with a pilot dataset o
 - Validate images and annotations before processing.
 - Record configuration and random seeds where relevant.
 - Plan data splits to prevent leakage between related images.
+- Investigate contributor and capture-sequence identifiers before splitting data; use contributor-disjoint evaluation to test for acquisition-related shortcuts.
+- Evaluate the methodological implications of image masking in both training and testing, including whether the masking procedure itself introduces shortcuts.
+- Define and document a minimum usable traffic sign crop size before conducting experiments.
 - Never invent dataset details, annotations, or results.
 
 ## Working rules
