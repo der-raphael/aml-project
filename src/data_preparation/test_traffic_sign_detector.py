@@ -111,7 +111,7 @@ def preprocess(image: Image.Image) -> tuple[torch.Tensor, int, int]:
     return F.pad(pixels, (0, SIZE - resized_w, 0, SIZE - resized_h), value=0.56), resized_w, resized_h
 
 
-def postprocess(raw: torch.Tensor) -> torch.Tensor:
+def postprocess(raw: torch.Tensor, *, limits: dict | None = None) -> torch.Tensor:
     from torchvision.ops import box_iou, nms
 
     # Source: SegTrackDetect detector/configs/yolo.py, with finite-box filtering.
@@ -125,7 +125,12 @@ def postprocess(raw: torch.Tensor) -> torch.Tensor:
     labels, scores = labels[top], scores[top]
     boxes = torch.cat((centers[:, :2] - centers[:, 2:] / 2, centers[:, :2] + centers[:, 2:] / 2), 1)
     offset_boxes = boxes + labels[:, None] * 4096
-    keep = nms(offset_boxes, scores, IOU)[:500]
+    nms_indices = nms(offset_boxes, scores, IOU)
+    if limits is not None:
+        limits.update(candidate_labels=len(anchors), nms_survivors=len(nms_indices),
+                      candidate_truncated=max(0, len(anchors) - 30000),
+                      detection_truncated=max(0, len(nms_indices) - 500))
+    keep = nms_indices[:500]
     if 1 < len(boxes) < 3000:
         overlap = box_iou(offset_boxes[keep], offset_boxes) > IOU
         weights = overlap * scores[None]

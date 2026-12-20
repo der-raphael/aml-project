@@ -1,8 +1,8 @@
-# Project checkpoint — 2026-12-19
+# Project checkpoint — 2026-12-20
 
 ## Current status
 
-WP1 data acquisition and technical feasibility are complete through **WP1.2.3 B1**. The project has a verified local OSV-5M subset, reproducible EDA, and a pretrained traffic-sign detector that runs on the RTX 3060. Scientific detector validation and dataset feasibility for the downstream geographic comparison are still open. No experimental country list, split, masking protocol, or crop threshold has been finalized.
+**WP1.2 — Dataset investigation and feasibility is complete**, including the B5 manual crop quality evaluation. The [final assessment](wp1_2_final_assessment.md) records evidence and decisions. Use OSV-5M from the official Hugging Face ZIP archives and MTSD YOLOv4 for crop extraction (confidence 0.75, class-agnostic NMS IoU 0.30, provisional 16 px minimum on both axes). Final countries, contributor-disjoint split feasibility, licensing for broader use and a validated masking protocol remain open.
 
 ## Completed work
 
@@ -13,6 +13,16 @@ WP1 data acquisition and technical feasibility are complete through **WP1.2.3 B1
 | [WP1.2.2 — Local acquisition](wp1_2_2_local_dataset_acquisition.md) and [Part C EDA](wp1_2_2_dataset_eda.md) | Downloaded and verified the pinned training CSV and archive 00 only. Inspected full metadata and archive composition, and decoded 200 seeded samples without fully extracting the archive. |
 | [WP1.2.3 A — Detector investigation](wp1_2_3_detector_investigation.md) | Identified MTSD YOLOv4 as the broad-sign candidate. COCO's stop-sign and traffic-light classes do not substitute for general traffic-sign detection. |
 | [WP1.2.3 B1 — Detector feasibility](wp1_2_3_detector_smoke_test.md) | **Technically completed.** The isolated PyTorch 2.3.0/CUDA 12.1 environment restored the public TorchScript loader. The existing MTSD YOLOv4 checkpoint ran on all ten prepared images on the RTX 3060, producing original-coordinate boxes and native-resolution overlays. The main environment was unchanged; no fallback or training was needed. |
+| [WP1.2.3 B2 — Preliminary country selection](wp1_2_3_country_selection.md) | Screened all 222 country codes using complete training metadata. Ten pass all four accepted criteria. DE, GB and IT are convenient candidates for local detector validation; archive availability did not determine the shortlist. |
+| [WP1.2.3 B3 — Manual validation preparation](wp1_2_3_manual_validation_preparation.md) | **Preparation complete.** Extended the reviewed 45-image sample to 100 images (34 DE, 33 GB, 33 IT) to improve the reliability of detector evaluation and downstream preparation. The 100-image target is a pragmatic project decision, not a scientifically derived minimum. Verified preservation of all 45 original annotations, images, and manifest rows against local checksummed backups and image hashes. The 55 additions use the same contributor-aware draw with seed 20261221; contributor and sequence IDs remain globally unique, with no smoke-test images. The one-archive, three-country sample remains a feasibility set, not a representative benchmark. |
+| [WP1.2.3 B4 — Detector quality evaluation](wp1_2_3_detector_evaluation.md) | **Complete.** Verified all 100 reviews and preserved the original 45. Ran one RTX 3060 pass; at confidence 0.25 and IoU 0.50, the front-sign reference had 57.5% precision and 38.8% recall. Extra class-agnostic NMS at 0.50 improved precision to 76.9% at the same recall. At a 16 px floor, that configuration yielded eligible matched crops in 16/100 images. Settings are exploratory. |
+| [WP1.2.3 B5 — Detector suitability](wp1_2_3_detector_suitability.md) | **Complete.** All 60 crop reviews are valid: 46 suitable and 14 genuine but lacking detail. At 16 px, 31 of 300 pilot images have a verified suitable crop versus 38 predicted positive; at 20 px, 27 versus 34. Four larger crops remain outside the review and could add at most two images at either floor. Archive 00 falls short of the 300-suitable-image projection for GB and IT; masking remains illustrative only. |
+
+## Country screening decision
+
+The accepted screens are at least 10,000 available images and 100 distinct contributors per country, a maximum individual contributor share of 15%, and a maximum combined top-five share of 40%. These are pragmatic heuristics, not scientifically established numerical requirements. The prior targeted literature review supports controlling contributor imbalance and acquisition-related data leakage, but did not identify universal numerical thresholds. We assume these criteria provide a sufficiently diverse starting dataset; empirically optimizing them is outside the 75-hour project scope.
+
+Retain the ten-country shortlist (DE, GB, IT, ES, IN, DK, TR, AT, CZ and CH). Reconsider it only if traffic sign filtering or contributor-disjoint splitting demonstrates insufficient data availability or contributor diversity. Contributor-disjoint splitting remains mandatory for the corresponding evaluation protocol.
 
 ## Dataset and EDA findings
 
@@ -37,16 +47,10 @@ These are preliminary smoke-test observations, **not accuracy measurements, coun
 
 ## Remaining limitations
 
-- The ten images do not constitute independent ground truth. Recall, false positives, box quality, geographic variation, and usable sign yield are unknown. Empty predictions do not certify sign-free images; repeated boxes do not prove separate signs.
+- The ten smoke-test images had no independent ground truth. B4 measures recall, false positives, box quality and crop yield on a separate small feasibility sample; it does not establish geographically representative yield. Empty predictions do not certify sign-free images; repeated boxes do not prove separate signs.
 - Contributor-disjoint splitting must account for actual group sizes and cross-country contributors, plus sequence and geographic overlap. Shared Mapillary provenance makes overlap between MTSD and OSV-5M possible but unverified. Applicable weight and image usage and attribution terms remain unresolved for broader use or redistribution.
 - Native-resolution signs may be too small for useful crops even when detected. The smoke-test images fit the input canvas without resizing, so the observed run did not exercise the downscaling path. Masking must be assessed at training and test time, including whether the mask itself creates shortcuts.
 
 ## Exact next task
 
-**WP1.2.3 B2 — Independent manual detector validation and usable-sign feasibility.**
-
-1. Select preliminary candidate countries from the archive and EDA based on contributor diversity, concentration, actual group sizes, and available images and sequences. Do not select final experimental countries yet.
-2. Establish annotation rules for eligible sign faces, rear views, lights, markings, commercial signs, ambiguous objects, and occlusion/truncation.
-3. Prepare an independent manual validation sample before inspecting model predictions, with verified positives and negatives and original-pixel boxes. Do not select the primary sample using the detector under evaluation.
-4. Evaluate detection quality, box alignment, duplicate suppression, confidence thresholds, and minimum usable crop dimensions, reporting counts and denominators by sign size and geography where supported.
-5. Estimate whether the local data can supply enough usable sign images across sufficiently diverse contributor groups before planning larger acquisition or experiments.
+**WP1.3 — Automated image selection:** implement bounded ZIP/member candidate selection, a resumable detector/crop extraction runner, and a per-country retention and contributor/sequence audit. Expected outputs are a reproducible candidate manifest, local predictions/crops and a crop manifest, and yield/diversity and split-feasibility reports. Start with available data; see the [WP1.3 handoff](wp1_2_final_assessment.md#wp13-handoff--automated-image-selection).

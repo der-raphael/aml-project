@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic sign annotation</title>
+<style>
+  body { margin: 1rem; font: 16px system-ui, sans-serif; color: #17212b; }
+  h1 { font-size: 1.35rem; margin: 0 0 .7rem; }
+  nav, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .6rem; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 1rem; }
+  #viewport { overflow: auto; height: 72vh; background: #e8ebee; }
+  canvas { display: block; cursor: crosshair; touch-action: none; }
+  fieldset { margin: 0 0 .6rem; padding: .6rem; }
+  label { display: inline-flex; gap: .3rem; align-items: center; }
+  input[type=number] { width: 4.5rem; }
+  button, select, input { font: inherit; }
+  #message { min-height: 1.4em; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } #viewport { height: 55vh; } }
+</style>
+<h1>Traffic sign annotation</h1>
+<nav>
+  <button id="previous">Previous</button>
+  <label>Image <select id="jump"></select></label>
+  <button id="next">Next</button>
+  <button id="resume">First unreviewed</button>
+  <span id="progress"></span>
+  <a href="/export" id="export">Export saved JSON</a>
+</nav>
+<main>
+  <section>
+    <div class="row">
+      <label>Zoom <input id="zoom" type="range" min="0.5" max="4" step="0.25" value="1"></label>
+      <output id="scale"></output>
+      <span id="dimensions"></span>
+    </div>
+    <div id="viewport"><canvas id="canvas" aria-label="Original image and manual boxes"></canvas></div>
+  </section>
+  <aside>
+    <p>Drag to draw. Click a box or choose it below to edit. Scroll the image pane when zoomed.</p>
+    <fieldset id="controls" disabled>
+      <legend>Boxes</legend>
+      <label>Selection <select id="boxes"></select></label>
+      <fieldset id="editor" disabled>
+        <legend>Selected box</legend>
+        <div class="row">
+          <label>Facing <select id="facing">
+            <option value="front">Front</option><option value="rear">Rear</option>
+            <option value="uncertain">Uncertain</option>
+          </select></label>
+          <label><input id="uncertain" type="checkbox"> Uncertain object</label>
+        </div>
+        <div class="row">
+          <label>Left <input id="left" type="number" step="1"></label>
+          <label>Top <input id="top" type="number" step="1"></label>
+          <label>Right <input id="right" type="number" step="1"></label>
+          <label>Bottom <input id="bottom" type="number" step="1"></label>
+        </div>
+        <button id="apply">Apply box edits</button>
+        <button id="remove">Delete box</button>
+      </fieldset>
+      <div class="row">
+        <label>Status <select id="status">
+          <option value="unreviewed">Unreviewed / draft</option>
+          <option value="reviewed_with_signs">Reviewed — boxes recorded</option>
+          <option value="reviewed_no_signs">Reviewed — no signs</option>
+        </select></label>
+        <button id="save">Save image</button>
+      </div>
+    </fieldset>
+    <div id="message" role="status"></div>
+  </aside>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const canvas = el("canvas");
+  const context = canvas.getContext("2d");
+  const edges = ["left", "top", "right", "bottom"];
+  let manifest, saved, entry, bitmap;
+  let index = 0, selected = -1, dirty = false, saving = false, pendingEdits = false;
+  let drag = null;
+
+  function message(text) { el("message").textContent = text; }
+
+  function progress() {
+    const records = Object.values(saved);
+    const boxed = records.filter(record => record.status === "reviewed_with_signs").length;
+    const negatives = records.filter(record => record.status === "reviewed_no_signs").length;
+    el("progress").textContent = `${boxed + negatives}/${records.length} reviewed ( ${boxed} with boxes, ${negatives} negative )`;
+    el("resume").disabled = boxed + negatives === records.length;
+  }
+
+  function draw() {
+    if (!bitmap) return;
+    context.drawImage(bitmap, 0, 0);
+    context.lineWidth = Math.max(0.5, 2 * canvas.width / canvas.clientWidth);
+    entry.boxes.forEach((box, i) => {
+      const [x, y, right, bottom] = box.xyxy;
+      context.strokeStyle = i === selected ? "#00eaff" : "#ffda45";
+      context.strokeRect(x, y, right - x, bottom - y);
+    });
+    if (drag) {
+      const [x, y, right, bottom] = rectangle(drag.start, drag.end);
+      context.strokeStyle = "#00eaff";
+      context.strokeRect(x, y, right - x, bottom - y);
+    }
+  }
+
+  function scaleImage() {
+    const fit = Math.min(1, el("viewport").clientWidth / canvas.width);
+    const scale = fit * Number(el("zoom").value);
+    canvas.style.width = `${canvas.width * scale}px`;
+    canvas.style.height = `${canvas.height * scale}px`;
+    el("scale").value = `${Math.round(scale * 100)}% of original`;
+    draw();
+  }
+
+  function showBoxes() {
+    el("boxes").replaceChildren(new Option("None", "-1"), ...entry.boxes.map(
+      (box, i) => new Option(`Box ${i + 1}: ${box.facing}${box.uncertain ? " (?)" : ""}`, i)
+    ));
+    el("boxes").value = selected;
+    el("editor").disabled = selected < 0;
+    if (selected >= 0) {
+      const box = entry.boxes[selected];
+      el("facing").value = box.facing;
+      el("uncertain").checked = box.uncertain;
+      edges.forEach((edge, i) => { el(edge).value = box.xyxy[i]; });
+    }
+    el("status").value = entry.status;
+    el("status").options[1].disabled = !entry.boxes.length;
+    el("status").options[2].disabled = Boolean(entry.boxes.length);
+    draw();
+  }
+
+  function changedBox() {
+    dirty = true;
+    pendingEdits = false;
+    entry.status = "unreviewed";
+    message("Unsaved box changes.");
+    showBoxes();
+  }
+
+  function openImage(target) {
+    if (saving || target < 0 || target >= manifest.length) return;
+    if ((dirty || pendingEdits) && !confirm("Discard unsaved changes to this image?")) {
+      el("jump").value = index;
+      return;
+    }
+    index = target;
+    const image = manifest[index];
+    entry = structuredClone(saved[image.id]);
+    dirty = pendingEdits = false;
+    selected = -1;
+    drag = null;
+    bitmap = null;
+    canvas.width = image.width;
+    canvas.height = image.height;
+    el("viewport").scrollTo(0, 0);
+    el("jump").value = index;
+    el("previous").disabled = index === 0;
+    el("next").disabled = index === manifest.length - 1;
+    el("dimensions").textContent = `${image.width} × ${image.height} px`;
+    el("controls").disabled = true;
+    showBoxes();
+    scaleImage();
+    message("Loading image…");
+    const loading = new Image();
+    loading.src = `/image/${image.id}`;
+    const currentEntry = entry;
+    loading.decode().then(() => {
+      if (entry !== currentEntry) return;
+      if (loading.naturalWidth !== image.width || loading.naturalHeight !== image.height) {
+        throw new Error("Image dimensions do not match the manifest.");
+      }
+      bitmap = loading;
+      el("controls").disabled = false;
+      draw();
+      message("");
+    }).catch(error => {
+      if (entry === currentEntry) message(`Image could not be opened: ${error.message}`);
+    });
+  }
+
+  function pixel(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round((event.clientX - rect.left) * canvas.width / rect.width);
+    const y = Math.round((event.clientY - rect.top) * canvas.height / rect.height);
+    return [Math.max(0, Math.min(canvas.width, x)), Math.max(0, Math.min(canvas.height, y))];
+  }
+
+  function rectangle([x1, y1], [x2, y2]) {
+    return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+  }
+
+  function validBox([x, y, right, bottom]) {
+    return [x, y, right, bottom].every(Number.isInteger) &&
+      0 <= x && x < right && right <= canvas.width &&
+      0 <= y && y < bottom && bottom <= canvas.height;
+  }
+
+  function canSelectBox() {
+    if (!pendingEdits) return true;
+    message("Apply box edits first, or reset them by reopening the image.");
+    return false;
+  }
+
+  canvas.onpointerdown = event => {
+    if (!bitmap || saving || drag || event.button !== 0 || !canSelectBox()) return;
+    const start = pixel(event);
+    drag = { start, end: start, pointer: event.pointerId };
+    canvas.setPointerCapture(event.pointerId);
+  };
+  canvas.onpointermove = event => {
+    if (drag?.pointer !== event.pointerId) return;
+    drag.end = pixel(event);
+    draw();
+  };
+  canvas.onpointercancel = event => {
+    if (drag?.pointer !== event.pointerId) return;
+    drag = null;
+    draw();
+  };
+  canvas.onpointerup = event => {
+    if (drag?.pointer !== event.pointerId) return;
+    const [x, y] = pixel(event);
+    const xyxy = rectangle(drag.start, [x, y]);
+    drag = null;
+    if (validBox(xyxy)) {
+      selected = entry.boxes.push({ xyxy, facing: "front", uncertain: false }) - 1;
+      changedBox();
+    } else {
+      selected = entry.boxes.findLastIndex(({ xyxy: [l, t, r, b] }) =>
+        l <= x && x <= r && t <= y && y <= b
+      );
+      showBoxes();
+    }
+  };
+
+  el("boxes").onchange = () => {
+    if (!canSelectBox()) {
+      el("boxes").value = selected;
+      return;
+    }
+    selected = Number(el("boxes").value);
+    showBoxes();
+  };
+  [...edges, "facing", "uncertain"].forEach(id => {
+    el(id).oninput = () => {
+      pendingEdits = true;
+      message("Apply box edits before saving.");
+    };
+  });
+  el("apply").onclick = () => {
+    const xyxy = edges.map(id => el(id).valueAsNumber);
+    if (!validBox(xyxy)) {
+      message("Use integer pixel edges for a nonempty box inside the image.");
+      return;
+    }
+    const facing = el("facing").value;
+    entry.boxes[selected] = { xyxy, facing, uncertain: facing === "uncertain" || el("uncertain").checked };
+    changedBox();
+  };
+  el("remove").onclick = () => {
+    entry.boxes.splice(selected, 1);
+    selected = -1;
+    changedBox();
+  };
+  el("status").onchange = () => {
+    entry.status = el("status").value;
+    dirty = true;
+    message("Unsaved review status.");
+  };
+  el("save").onclick = async () => {
+    if (!canSelectBox() || drag) return;
+    saving = true;
+    el("controls").disabled = true;
+    el("jump").disabled = true;
+    try {
+      const id = manifest[index].id;
+      const result = await fetch(`/annotation/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(entry)
+      });
+      if (!result.ok) throw new Error(`HTTP ${result.status}`);
+      saved[id] = await result.json();
+      dirty = false;
+      progress();
+      message("Saved.");
+    } catch (error) {
+      message(`Save failed: ${error.message}. Your changes are still on screen; retry saving.`);
+    } finally {
+      saving = false;
+      el("controls").disabled = false;
+      el("jump").disabled = false;
+    }
+  };
+
+  el("zoom").oninput = scaleImage;
+  el("next").onclick = () => openImage(index + 1);
+  el("previous").onclick = () => openImage(index - 1);
+  el("jump").onchange = () => openImage(Number(el("jump").value));
+  el("resume").onclick = () => openImage(manifest.findIndex(image => saved[image.id].status === "unreviewed"));
+  el("export").onclick = event => {
+    if ((dirty || pendingEdits || saving) && !confirm("Download saved annotations only, without current edits?")) {
+      event.preventDefault();
+    }
+  };
+  new ResizeObserver(() => { if (entry) scaleImage(); }).observe(el("viewport"));
+  window.addEventListener("beforeunload", event => {
+    if (dirty || pendingEdits || saving) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  fetch("/sample").then(response => response.json()).then(data => {
+    manifest = data.manifest;
+    saved = data.annotations.images;
+    manifest.forEach((image, i) => el("jump").add(new Option(`${i + 1}. ${image.country} · ${image.id}`, i)));
+    progress();
+    const first = manifest.findIndex(image => saved[image.id].status === "unreviewed");
+    openImage(first < 0 ? 0 : first);
+  }).catch(error => message(`Could not load sample: ${error.message}`));
+</script>
